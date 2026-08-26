@@ -4,11 +4,12 @@ import AddContactModal from "../components/AddContactModal";
 import Icon from "../components/Icon";
 import Brand from "../components/Brand";
 import axios from "axios";
-import { BiExit, BiLogOut, BiReply, BiSend } from "react-icons/bi";
+import { BiLogOut, BiSend } from "react-icons/bi";
+import { toast } from "react-toastify";
+import { useNavigate } from "react-router-dom";
 const Base_URL = import.meta.env.VITE_API_BASE_URL;
 const WS_URL = Base_URL?.replace(/^http/, "ws") || "";
 const AVATAR_COLORS = ["bg-sky-200", "bg-violet-200", "bg-amber-200", "bg-rose-200"];
-
 function formatMessageTime(timestamp = Date.now()) {
   return new Date(timestamp).toLocaleTimeString([], {
     hour: "2-digit",
@@ -41,29 +42,32 @@ function mergeMessages(...messageLists) {
   messageLists.flat().forEach((message) => {
     uniqueMessages.set(messageKey(message), message);
   });
-``
+
   return [...uniqueMessages.values()].sort(
     (first, second) => new Date(first.timestamp || 0) - new Date(second.timestamp || 0),
   );
 }
 
 export default function ChatPage() {
+  const navigate= useNavigate();
   const [selected, setSelected] = useState(null);
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState("");
   const [messages, setMessages] = useState([]);
-  const [contacts, setContacts] = useState([]);
+  const [contacts, setContacts] = useState([makeConversation("GoIntellisense","","")]);
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
 
   // Pagination states
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [isAwaitingIntellisense, setIsAwaitingIntellisense] = useState(false);
 
   const socketRef = useRef(null);
   const scrollContainerRef = useRef(null);
   const selectedRef = useRef(selected);
   const messagesByContactRef = useRef(new Map());
+  const pendingIntellisenseMessageRef = useRef(null);
 
   useEffect(() => {
     selectedRef.current = selected;
@@ -197,7 +201,7 @@ export default function ChatPage() {
   // 4. Send WebSocket Message
   const sendMessage = (event) => {
     event.preventDefault();
-    if (!draft.trim() || !selected) return;
+    if (!draft.trim() || !selected || (selected.name === "GoIntellisense" && isAwaitingIntellisense)) return;
 
     if (socketRef.current?.readyState === WebSocket.OPEN) {
       socketRef.current.send(
@@ -212,9 +216,30 @@ export default function ChatPage() {
         time: sentAt,
         timestamp: new Date().toISOString(),
       };
+      const isIntellisense = selected.name === "GoIntellisense";
+
+      const waitingMessage = isIntellisense
+        ? {
+            id: `intellisense-waiting-${Date.now()}`,
+            side: "them",
+            text: "",
+            time: "",
+            timestamp: new Date().toISOString(),
+            isWaiting: true,
+          }
+        : null;
+
+      if (waitingMessage) {
+        pendingIntellisenseMessageRef.current = waitingMessage.id;
+        setIsAwaitingIntellisense(true);
+      }
       storeMessages(
         selected.name,
-        [...(messagesByContactRef.current.get(selected.name) || []), sentMessage],
+        [
+          ...(messagesByContactRef.current.get(selected.name) || []),
+          sentMessage,
+          ...(waitingMessage ? [waitingMessage] : []),
+        ],
       );
       setContacts((prev) => [
         { ...selected, text: draft, time: sentAt, unread: 0 },
@@ -231,6 +256,16 @@ export default function ChatPage() {
     }
   };
 
+  async function logOutUser(){
+        try{
+          await axios.get(`${Base_URL}/Logout`)
+          navigate("/login")
+        }
+        catch(err){
+          console.error("Error Logging Out")
+          toast("Error Logging Out")
+        }
+      };
   // 5. Initialize WebSocket & Conversations list
   useEffect(() => {
     const ws = new WebSocket(`${WS_URL}/ws`);
@@ -251,6 +286,40 @@ export default function ChatPage() {
 
         const time = formatMessageTime(data.timestamp);
         const isActiveConversation = selectedRef.current?.name === sender;
+
+        // GoIntellisense replies are delivered as one completed WebSocket
+        // message. Replace its temporary "thinking" bubble rather than
+        // adding a second assistant message.
+        if (sender === "GoIntellisense" && pendingIntellisenseMessageRef.current) {
+          const pendingMessageId = pendingIntellisenseMessageRef.current;
+          const completedMessage = {
+            id: data.id ? String(data.id) : pendingMessageId,
+            side: "them",
+            text,
+            time,
+            timestamp: data.timestamp || new Date().toISOString(),
+          };
+          const currentMessages = messagesByContactRef.current.get(sender) || [];
+
+          storeMessages(
+            sender,
+            currentMessages.map((message) =>
+              message.id === pendingMessageId ? completedMessage : message,
+            ),
+          );
+          pendingIntellisenseMessageRef.current = null;
+          setIsAwaitingIntellisense(false);
+
+          setContacts((previousContacts) => previousContacts.map((contact) =>
+            contact.name === sender
+              ? { ...contact, text, time, unread: 0 }
+              : contact,
+          ));
+          if (isActiveConversation) {
+            setSelected((current) => (current ? { ...current, text, time, unread: 0 } : current));
+          }
+          return;
+        }
 
         setContacts((previousContacts) => {
           const existing = previousContacts.find((contact) => contact.name === sender);
@@ -309,8 +378,14 @@ export default function ChatPage() {
           ),
           unread: item.unread || 0,
         }));
-
-        setContacts(formatted);
+        const isPresent=formatted.find((item)=>item.name==="GoIntellisense")
+        if(isPresent===undefined)
+        {
+          const temp=contacts.concat(formatted)
+          setContacts(temp)
+        }
+        else
+        setContacts(formatted)
       } catch (err) {
         console.error("Error loading conversations:", err);
       }
@@ -339,7 +414,7 @@ export default function ChatPage() {
             <Icon name="message" size={21} />
           </button>
         </div> */}
-        <button className="mt-auto flex justify-center items-center size-9 place-items-center rounded-full text-[30px] font-bold text-green-400">
+        <button onClick={() => logOutUser()} className="mt-auto flex justify-center items-center size-9 place-items-center rounded-full text-[30px] font-bold text-green-400">
         <BiLogOut/>
         </button>
       </aside>
@@ -458,16 +533,29 @@ export default function ChatPage() {
                         : "bg-slate-800 text-slate-100"
                     }`}
                   >
-                    {message.text}
-                    <span
-                      className={`mt-1 block text-right text-[9px] ${
-                        message.side === "me"
-                          ? "text-emerald-950/70"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      {message.time}
-                    </span>
+                    {message.isWaiting ? (
+                      <span className="flex items-center gap-1.5 text-slate-400" role="status">
+                        GoIntellisense is thinking
+                        <span className="flex gap-0.5" aria-hidden="true">
+                          <i className="size-1 animate-bounce rounded-full bg-emerald-300 [animation-delay:-0.2s]" />
+                          <i className="size-1 animate-bounce rounded-full bg-emerald-300 [animation-delay:-0.1s]" />
+                          <i className="size-1 animate-bounce rounded-full bg-emerald-300" />
+                        </span>
+                      </span>
+                    ) : (
+                      <>
+                        {message.text}
+                        <span
+                          className={`mt-1 block text-right text-[9px] ${
+                            message.side === "me"
+                              ? "text-emerald-950/70"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          {message.time}
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               ))}
@@ -482,11 +570,13 @@ export default function ChatPage() {
                 className="h-10 min-w-0 flex-1 rounded-lg bg-slate-800 px-3.5 text-sm text-white outline-none placeholder:text-slate-500 focus:ring-2 focus:ring-emerald-400/30"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
+                disabled={selected?.name === "GoIntellisense" && isAwaitingIntellisense}
                 placeholder={`Message ${selected?.name?.split(" ")[0] ?? ""}`}
               />
               <button
                 type="submit"
-                className="grid size-9 place-items-center rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300"
+                disabled={selected?.name === "GoIntellisense" && isAwaitingIntellisense}
+                className="grid size-9 place-items-center rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <BiSend />
               </button>

@@ -79,7 +79,7 @@ export default function LoginPage() {
             <input
               className={field}
               required
-              minLength="8"
+              minLength="5"
               type="password"
               autoComplete="current-password"
               value={password}
