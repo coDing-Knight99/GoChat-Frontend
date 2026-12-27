@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
-  CallingState, CallControls, RingingCall, SpeakerLayout, StreamCall,
+  AcceptCallButton, CancelCallButton, CallingState, CallControls, SpeakerLayout, StreamCall,
   StreamVideo, StreamVideoClient, useCalls, useCallStateHooks,
 } from "@stream-io/video-react-sdk";
 import axios from "axios";
@@ -70,8 +70,10 @@ function useRingtone(enabled) {
 }
 
 function CallWindow({ call }) {
-  const { useCallCallingState } = useCallStateHooks();
+  const { useCallCallingState, useCallMembers } = useCallStateHooks();
   const state = useCallCallingState();
+  const members = useCallMembers();
+  const peer = members?.find((member) => member.user_id !== call.currentUserId);
   const active = state === CallingState.JOINED || state === CallingState.RECONNECTING;
   const ringing = state === CallingState.RINGING;
   const ringtone = useRingtone(ringing && !call.isCreatedByMe);
@@ -93,7 +95,30 @@ function CallWindow({ call }) {
           </section>
         ) : (
           <section className="gochat-ringing-window" aria-label="Call invitation">
-            <RingingCall />
+            <div className="gochat-ring-content">
+              <span className="gochat-call-label">GOCHAT CALL</span>
+              <h2>{state === CallingState.JOINING ? "Connecting…" : call.isCreatedByMe ? "Calling…" : "Incoming call"}</h2>
+              <p>{peer?.user?.name || peer?.user_id || "GoChat contact"}</p>
+              {ringing && (
+                <div className="gochat-ring-controls">
+                  {!call.isCreatedByMe && (
+                    <div>
+                      <AcceptCallButton onAccept={(error) => {
+                        if (error) toast.error("Could not join the call. Check your microphone and camera permissions.");
+                      }} />
+                      <span>Accept</span>
+                    </div>
+                  )}
+                  <div>
+                    <CancelCallButton onClick={() => {
+                      void call.leave({ reject: true, reason: call.isCreatedByMe ? "cancel" : "decline" })
+                        .catch(() => toast.error("Could not dismiss the call."));
+                    }} />
+                    <span>{call.isCreatedByMe ? "Cancel" : "Decline"}</span>
+                  </div>
+                </div>
+              )}
+            </div>
             {ringing && !call.isCreatedByMe && ringtone.blocked && (
               <button type="button" className="gochat-enable-ringtone" onClick={ringtone.enable}>
                 Enable ringtone
@@ -153,7 +178,8 @@ export function StreamCallsProvider({ children }) {
     try {
       const { data } = await axios.post(`${baseUrl}/calls/invite`, { username, video });
       const call = client.call(data.type, data.id);
-      await call.join();
+      // Let Stream ring first and join the caller after the recipient accepts.
+      await call.getOrCreate({ ring: true, video });
     } catch (error) {
       console.error("Could not start call", error);
       toast.error("Could not start the call.");
