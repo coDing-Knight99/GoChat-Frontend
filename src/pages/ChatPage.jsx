@@ -4,6 +4,8 @@ import AddContactModal from "../components/AddContactModal";
 import Icon from "../components/Icon";
 import Brand from "../components/Brand";
 import { StreamCallsProvider, useStreamCalls } from "../components/StreamCalls";
+import GroupCallPicker from "../components/GroupCallPicker";
+import { Users } from "lucide-react";
 import axios from "axios";
 import { BiLogOut, BiSend } from "react-icons/bi";
 import { toast } from "react-toastify";
@@ -55,6 +57,7 @@ export default function ChatPage() {
 
 function ChatContent() {
   const { ready: callsReady, startCall } = useStreamCalls();
+  const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const navigate= useNavigate();
   const [selected, setSelected] = useState(null);
   const [query, setQuery] = useState("");
@@ -512,6 +515,11 @@ function ChatContent() {
               </div>
               {selected.name !== "GoIntellisense" && (
                 <div className="flex items-center gap-2">
+                  <button type="button" disabled={!callsReady} aria-label="Start group call"
+                    title="Start group call" onClick={() => setGroupPickerOpen(true)}
+                    className="grid size-9 place-items-center rounded-lg text-emerald-300 hover:bg-slate-800 disabled:opacity-40">
+                    <Users size={20} />
+                  </button>
                   {[false, true].map((video) => (
                     <button
                       key={String(video)}
@@ -613,6 +621,9 @@ function ChatContent() {
         onAddContact={addContact}
         searchUsers={searchUsers}
       />
+      {groupPickerOpen && selected && (
+        <GroupCallPicker initial={[selected.name]} onClose={() => setGroupPickerOpen(false)} onSubmit={startCall} />
+      )}
     </main>
   );
 }

@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
-  AcceptCallButton, CancelCallButton, CallingState, CallControls, SpeakerLayout, StreamCall,
+  AcceptCallButton, CancelCallButton, CallingState, CallControls, PaginatedGridLayout, SpeakerLayout, StreamCall,
   StreamVideo, StreamVideoClient, useCalls, useCallStateHooks,
 } from "@stream-io/video-react-sdk";
 import axios from "axios";
 import { toast } from "react-toastify";
 import "@stream-io/video-react-sdk/dist/css/styles.css";
 import "./StreamCalls.css";
+import GroupCallPicker from "./GroupCallPicker";
 
 const CallContext = createContext({ ready: false });
 const baseUrl = import.meta.env.VITE_API_BASE_URL;
@@ -71,12 +72,23 @@ function useRingtone(enabled) {
 
 function CallWindow({ call }) {
   const { useCallCallingState, useCallMembers } = useCallStateHooks();
+  const [inviteOpen, setInviteOpen] = useState(false);
   const state = useCallCallingState();
   const members = useCallMembers();
   const peer = members?.find((member) => member.user_id !== call.currentUserId);
   const active = state === CallingState.JOINED || state === CallingState.RECONNECTING;
   const ringing = state === CallingState.RINGING;
   const ringtone = useRingtone(ringing && !call.isCreatedByMe);
+  async function inviteParticipants(usernames) {
+    try {
+      await axios.post(`${baseUrl}/calls/participants`, { id: call.id, type: call.type, usernames });
+      toast.success("Participants invited.");
+      return true;
+    } catch (error) {
+      console.error("Could not invite participants", error);
+      return false;
+    }
+  }
   if (!active && !ringing && state !== CallingState.JOINING) return null;
 
   return (
@@ -90,8 +102,17 @@ function CallWindow({ call }) {
               </div>
               <span className="gochat-call-live"><i /> {state === CallingState.RECONNECTING ? "Reconnecting" : "Live"}</span>
             </header>
-            <div className="gochat-call-stage"><SpeakerLayout /></div>
-            <footer className="gochat-call-controls"><CallControls /></footer>
+            <div className="gochat-call-stage">
+              {members?.length > 2 ? <PaginatedGridLayout /> : <SpeakerLayout />}
+            </div>
+            <footer className="gochat-call-controls">
+              <CallControls />
+              <button type="button" className="gochat-invite-button" onClick={() => setInviteOpen(true)}>Invite people</button>
+            </footer>
+            {inviteOpen && (
+              <GroupCallPicker inviting excluded={(members || []).map((member) => member.user_id)}
+                onClose={() => setInviteOpen(false)} onSubmit={inviteParticipants} />
+            )}
           </section>
         ) : (
           <section className="gochat-ringing-window" aria-label="Call invitation">
@@ -172,17 +193,20 @@ export function StreamCallsProvider({ children }) {
     };
   }, []);
 
-  async function startCall(username, video) {
-    if (!client || starting) return;
+  async function startCall(usernames, video) {
+    if (!client || starting) return false;
     setStarting(true);
     try {
-      const { data } = await axios.post(`${baseUrl}/calls/invite`, { username, video });
+      const recipients = Array.isArray(usernames) ? usernames : [usernames];
+      const { data } = await axios.post(`${baseUrl}/calls/invite`, { usernames: recipients, video });
       const call = client.call(data.type, data.id);
       // Let Stream ring first and join the caller after the recipient accepts.
       await call.getOrCreate({ ring: true, video });
+      return true;
     } catch (error) {
       console.error("Could not start call", error);
       toast.error("Could not start the call.");
+      return false;
     } finally {
       setStarting(false);
     }
