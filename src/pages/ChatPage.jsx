@@ -3,6 +3,7 @@ import Avatar from "../components/Avatar";
 import AddContactModal from "../components/AddContactModal";
 import Icon from "../components/Icon";
 import Brand from "../components/Brand";
+import { StreamCallsProvider, useStreamCalls } from "../components/StreamCalls";
 import axios from "axios";
 import { BiLogOut, BiSend } from "react-icons/bi";
 import { toast } from "react-toastify";
@@ -49,6 +50,11 @@ function mergeMessages(...messageLists) {
 }
 
 export default function ChatPage() {
+  return <StreamCallsProvider><ChatContent /></StreamCallsProvider>;
+}
+
+function ChatContent() {
+  const { ready: callsReady, startCall } = useStreamCalls();
   const navigate= useNavigate();
   const [selected, setSelected] = useState(null);
   const [query, setQuery] = useState("");
@@ -504,6 +510,23 @@ export default function ChatPage() {
                   <small className="text-[11px] text-slate-400">Online</small>
                 </div>
               </div>
+              {selected.name !== "GoIntellisense" && (
+                <div className="flex items-center gap-2">
+                  {[false, true].map((video) => (
+                    <button
+                      key={String(video)}
+                      type="button"
+                      disabled={!callsReady}
+                      aria-label={video ? "Start video call" : "Start audio call"}
+                      title={video ? "Video call" : "Audio call"}
+                      onClick={() => startCall(selected.name, video)}
+                      className="grid size-9 place-items-center rounded-lg text-emerald-300 hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      <Icon name={video ? "video" : "phone"} size={20} />
+                    </button>
+                  ))}
+                </div>
+              )}
             </header>
 
             {/* Scrollable Message Container with Pagination */}
