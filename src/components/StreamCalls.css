@@ -105,6 +105,18 @@
   padding: 16px;
 }
 
+.gochat-enable-ringtone {
+  display: block;
+  margin: 12px auto 0;
+  padding: 8px 14px;
+  border: 1px solid rgb(52 211 153 / 40%);
+  border-radius: 999px;
+  background: rgb(52 211 153 / 12%);
+  color: #6ee7b7;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .gochat-ringing-window .str-video__call-panel--ringing {
   position: static;
   width: 100%;

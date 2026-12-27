@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import {
   CallingState, CallControls, RingingCall, SpeakerLayout, StreamCall,
-  StreamVideo, StreamVideoClient, useCalls,
+  StreamVideo, StreamVideoClient, useCalls, useCallStateHooks,
 } from "@stream-io/video-react-sdk";
 import axios from "axios";
 import { toast } from "react-toastify";
@@ -15,16 +15,70 @@ export function useStreamCalls() {
   return useContext(CallContext);
 }
 
-function CallOverlay() {
-  const calls = useCalls();
-  const active = calls.find((call) => call.state.callingState === CallingState.JOINED);
-  const ringing = calls.find((call) => call.state.callingState === CallingState.RINGING);
-  const call = active || ringing;
-  if (!call) return null;
+function useRingtone(enabled) {
+  const audioRef = useRef(null);
+  const [blocked, setBlocked] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return;
+    const audio = new AudioContextClass();
+    audioRef.current = audio;
+    let timer;
+    const beep = () => {
+      if (audio.state !== "running") return;
+      const start = audio.currentTime;
+      for (const offset of [0, 0.32]) {
+        const oscillator = audio.createOscillator();
+        const gain = audio.createGain();
+        oscillator.frequency.value = 660;
+        gain.gain.setValueAtTime(0, start + offset);
+        gain.gain.linearRampToValueAtTime(0.12, start + offset + 0.03);
+        gain.gain.linearRampToValueAtTime(0, start + offset + 0.22);
+        oscillator.connect(gain);
+        gain.connect(audio.destination);
+        oscillator.start(start + offset);
+        oscillator.stop(start + offset + 0.23);
+      }
+    };
+    const update = () => {
+      setBlocked(audio.state !== "running");
+      clearInterval(timer);
+      if (audio.state === "running") {
+        beep();
+        timer = window.setInterval(beep, 2400);
+      }
+    };
+    const resume = () => { void audio.resume().catch(() => {}); };
+    audio.onstatechange = update;
+    update();
+    resume();
+    window.addEventListener("pointerdown", resume);
+    window.addEventListener("keydown", resume);
+    return () => {
+      window.removeEventListener("pointerdown", resume);
+      window.removeEventListener("keydown", resume);
+      clearInterval(timer);
+      audio.onstatechange = null;
+      audioRef.current = null;
+      void audio.close().catch(() => {});
+    };
+  }, [enabled]);
+
+  return { blocked, enable: () => { void audioRef.current?.resume().catch(() => {}); } };
+}
+
+function CallWindow({ call }) {
+  const { useCallCallingState } = useCallStateHooks();
+  const state = useCallCallingState();
+  const active = state === CallingState.JOINED || state === CallingState.RECONNECTING;
+  const ringing = state === CallingState.RINGING;
+  const ringtone = useRingtone(ringing && !call.isCreatedByMe);
+  if (!active && !ringing && state !== CallingState.JOINING) return null;
 
   return (
     <div className="str-video gochat-call-overlay">
-      <StreamCall call={call}>
         {active ? (
           <section className="gochat-call-window" aria-label="Call in progress">
             <header className="gochat-call-header">
@@ -32,7 +86,7 @@ function CallOverlay() {
                 <span className="gochat-call-label">GOCHAT CALL</span>
                 <h2>Call in progress</h2>
               </div>
-              <span className="gochat-call-live"><i /> Live</span>
+              <span className="gochat-call-live"><i /> {state === CallingState.RECONNECTING ? "Reconnecting" : "Live"}</span>
             </header>
             <div className="gochat-call-stage"><SpeakerLayout /></div>
             <footer className="gochat-call-controls"><CallControls /></footer>
@@ -40,11 +94,24 @@ function CallOverlay() {
         ) : (
           <section className="gochat-ringing-window" aria-label="Call invitation">
             <RingingCall />
+            {ringing && !call.isCreatedByMe && ringtone.blocked && (
+              <button type="button" className="gochat-enable-ringtone" onClick={ringtone.enable}>
+                Enable ringtone
+              </button>
+            )}
           </section>
         )}
-      </StreamCall>
     </div>
   );
+}
+
+function CallOverlay() {
+  const calls = useCalls();
+  return calls.map((call) => (
+    <StreamCall key={call.cid} call={call}>
+      <CallWindow call={call} />
+    </StreamCall>
+  ));
 }
 
 // The session endpoint supplies the current user's Stream connection details.
